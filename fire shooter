@@ -1,0 +1,399 @@
+import pygame
+import random
+import math
+
+pygame.init()
+WIDTH, HEIGHT = 1000, 700
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("🔥 FIRE STRIKE - Tactical Shooter")
+
+# Colors
+SKY = (30, 30, 50)
+GROUND = (45, 55, 45)
+GRASS_GREEN = (34, 100, 34)
+BLOOD_RED = (180, 20, 20)
+ORANGE = (255, 140, 0)
+YELLOW = (255, 215, 0)
+WHITE = (255, 255, 255)
+BLACK = (0, 0, 0)
+MUZZLE_COLORS = [(255, 200, 50), (255, 150, 0), (255, 100, 0)]
+
+FPS = 60
+clock = pygame.time.Clock()
+
+class Particle:
+    def __init__(self, x, y, color, vx, vy, life=1.0, size=4):
+        self.x, self.y = x, y
+        self.color = color
+        self.vx, self.vy = vx, vy
+        self.life = life
+        self.size = size
+
+    def update(self):
+        self.x += self.vx
+        self.y += self.vy
+        self.life -= 0.03
+        self.vx *= 0.95
+        self.vy *= 0.95
+        return self.life > 0
+
+    def draw(self, s):
+        alpha = int(255 * self.life)
+        r = pygame.Rect(int(self.x), int(self.y), max(1, int(self.size)), max(1, int(self.size)))
+        pygame.draw.rect(s, self.color, r)
+
+class MuzzleFlash:
+    def __init__(self, x, y, angle):
+        self.x, self.y = x, y
+        self.angle = angle
+        self.life = 0.3
+        self.size = 25
+
+    def update(self):
+        self.life -= 0.15
+        self.size = max(5, self.size - 5)
+        return self.life > 0
+
+    def draw(self, s):
+        pts = []
+        for i in range(6):
+            a = self.angle + (i / 6) * math.pi * 0.5
+            pts.append((self.x + math.cos(a) * self.size, self.y + math.sin(a) * self.size))
+        c = (255, min(255, 200 + int(55 * (1 - self.life))), 100)
+        pygame.draw.polygon(s, c, pts)
+
+class Bullet:
+    def __init__(self, x, y, angle, speed=18):
+        self.x, self.y = x, y
+        self.angle = angle
+        self.speed = speed
+
+    def update(self):
+        self.x += math.cos(self.angle) * self.speed
+        self.y += math.sin(self.angle) * self.speed
+        return 0 <= self.x <= WIDTH and 0 <= self.y <= HEIGHT
+
+    def draw(self, s):
+        end = (self.x + math.cos(self.angle) * 15, self.y + math.sin(self.angle) * 15)
+        pygame.draw.line(s, YELLOW, (self.x, self.y), end, 3)
+        pygame.draw.circle(s, ORANGE, (int(self.x), int(self.y)), 3)
+
+class Player:
+    def __init__(self):
+        self.x, self.y = WIDTH // 2, HEIGHT // 2
+        self.angle = 0
+        self.health = 100
+        self.max_health = 100
+        self.ammo = 30
+        self.max_ammo = 30
+        self.reload_time = 0
+        self.speed = 5
+        self.size = 25
+        self.kills = 0
+        self.invincible = 60
+
+    def shoot(self, bullets):
+        if self.ammo > 0 and self.reload_time <= 0:
+            mx, my = pygame.mouse.get_pos()
+            angle = math.atan2(my - self.y, mx - self.x)
+            bullets.append(Bullet(self.x, self.y, angle))
+            self.ammo -= 1
+            return MuzzleFlash(self.x + math.cos(angle) * 30, self.y + math.sin(angle) * 30, angle)
+        return None
+
+    def reload(self):
+        if self.reload_time <= 0 and self.ammo < self.max_ammo:
+            self.reload_time = 60
+
+    def update(self, keys):
+        if self.invincible > 0:
+            self.invincible -= 1
+        if self.reload_time > 0:
+            self.reload_time -= 1
+            if self.reload_time == 0:
+                self.ammo = self.max_ammo
+
+        vx, vy = 0, 0
+        if keys[pygame.K_w]: vy = -1
+        if keys[pygame.K_s]: vy = 1
+        if keys[pygame.K_a]: vx = -1
+        if keys[pygame.K_d]: vx = 1
+        if vx or vy:
+            length = math.hypot(vx, vy)
+            vx, vy = vx / length * self.speed, vy / length * self.speed
+            self.x = max(self.size, min(WIDTH - self.size, self.x + vx))
+            self.y = max(self.size, min(HEIGHT - self.size, self.y + vy))
+
+        mx, my = pygame.mouse.get_pos()
+        self.angle = math.atan2(my - self.y, mx - self.x)
+
+    def draw(self, s):
+        if self.invincible > 0 and self.invincible % 4 < 2:
+            return  # Flashing when invincible
+
+        # Body - soldier silhouette
+        body_color = (60, 120, 180)
+        head = (int(self.x + math.cos(self.angle) * 20), int(self.y + math.sin(self.angle) * 20))
+        pygame.draw.circle(s, (200, 170, 130), head, 12)
+        pygame.draw.circle(s, (50, 50, 50), head, 10)
+
+        body_w = 20
+        body_pts = [
+            (self.x + math.cos(self.angle) * 15 - math.sin(self.angle) * body_w // 2,
+             self.y + math.sin(self.angle) * 15 + math.cos(self.angle) * body_w // 2),
+            (self.x + math.cos(self.angle) * 15 + math.sin(self.angle) * body_w // 2,
+             self.y + math.sin(self.angle) * 15 - math.cos(self.angle) * body_w // 2),
+            (self.x - math.cos(self.angle) * 20 + math.sin(self.angle) * body_w // 2,
+             self.y - math.sin(self.angle) * 20 - math.cos(self.angle) * body_w // 2),
+            (self.x - math.cos(self.angle) * 20 - math.sin(self.angle) * body_w // 2,
+             self.y - math.sin(self.angle) * 20 + math.cos(self.angle) * body_w // 2),
+        ]
+        pygame.draw.polygon(s, body_color, [(int(p[0]), int(p[1])) for p in body_pts])
+
+        # Gun
+        gun_end = (self.x + math.cos(self.angle) * 45, self.y + math.sin(self.angle) * 45)
+        pygame.draw.line(s, (80, 80, 80), (self.x + math.cos(self.angle) * 10, self.y + math.sin(self.angle) * 10), gun_end, 6)
+        pygame.draw.circle(s, (50, 50, 50), (int(gun_end[0]), int(gun_end[1])), 5)
+
+    def hit(self, damage):
+        if self.invincible > 0:
+            return
+        self.health -= damage
+        self.invincible = 30
+
+class Enemy:
+    def __init__(self):
+        side = random.choice(['top', 'bottom', 'left', 'right'])
+        if side == 'top': self.x, self.y = random.randint(0, WIDTH), -30
+        elif side == 'bottom': self.x, self.y = random.randint(0, WIDTH), HEIGHT + 30
+        elif side == 'left': self.x, self.y = -30, random.randint(0, HEIGHT)
+        else: self.x, self.y = WIDTH + 30, random.randint(0, HEIGHT)
+        self.health = 30
+        self.speed = 2
+        self.size = 20
+        self.shoot_timer = random.randint(60, 120)
+        self.color = (random.randint(150, 255), random.randint(50, 100), random.randint(50, 100))
+
+    def update(self, px, py):
+        dx = px - self.x
+        dy = py - self.y
+        dist = max(0.1, math.hypot(dx, dy))
+        self.x += (dx / dist) * self.speed
+        self.y += (dy / dist) * self.speed
+        self.shoot_timer -= 1
+        return 0 <= self.x <= WIDTH + 50 and 0 <= self.y <= HEIGHT + 50
+
+    def draw(self, s):
+        pygame.draw.circle(s, self.color, (int(self.x), int(self.y)), self.size)
+        pygame.draw.circle(s, (255, 100, 100), (int(self.x), int(self.y)), self.size - 5)
+        pygame.draw.circle(s, BLACK, (int(self.x) + 5, int(self.y) - 5), 4)
+        pygame.draw.circle(s, BLACK, (int(self.x) - 5, int(self.y) - 5), 4)
+
+    def get_rect(self):
+        return pygame.Rect(self.x - self.size + 10, self.y - self.size + 10, self.size * 2 - 20, self.size * 2 - 20)
+
+    def shoot(self, bullets, px, py):
+        if self.shoot_timer <= 0:
+            self.shoot_timer = random.randint(90, 150)
+            angle = math.atan2(py - self.y, px - self.x)
+            bullets.append(EnemyBullet(self.x, self.y, angle))
+
+class EnemyBullet:
+    def __init__(self, x, y, angle):
+        self.x, self.y = x, y
+        self.angle = angle
+        self.speed = 6
+
+    def update(self):
+        self.x += math.cos(self.angle) * self.speed
+        self.y += math.sin(self.angle) * self.speed
+        return 0 <= self.x <= WIDTH and 0 <= self.y <= HEIGHT
+
+    def draw(self, s):
+        pygame.draw.circle(s, (255, 50, 50), (int(self.x), int(self.y)), 5)
+
+    def get_rect(self):
+        return pygame.Rect(self.x - 5, self.y - 5, 10, 10)
+
+class Pickup:
+    def __init__(self, x, y, ptype='ammo'):
+        self.x, self.y = x, y
+        self.type = ptype
+        self.size = 15
+        self.bob = random.random() * math.pi * 2
+
+    def update(self):
+        self.bob += 0.08
+        return True
+
+    def draw(self, s):
+        oy = math.sin(self.bob) * 5
+        if self.type == 'ammo':
+            pygame.draw.rect(s, YELLOW, (self.x - 10, self.y - 10 + oy, 20, 20))
+            pygame.draw.rect(s, ORANGE, (self.x - 8, self.y - 8 + oy, 16, 16))
+        else:
+            pygame.draw.circle(s, (50, 255, 50), (int(self.x), int(self.y + oy)), self.size)
+            pygame.draw.circle(s, (100, 255, 100), (int(self.x), int(self.y + oy)), self.size - 5)
+
+    def get_rect(self):
+        return pygame.Rect(self.x - self.size, self.y - self.size, self.size * 2, self.size * 2)
+
+def draw_map(s):
+    for i in range(0, WIDTH, 80):
+        for j in range(0, HEIGHT, 80):
+            c = GRASS_GREEN if (i + j) % 160 == 0 else GROUND
+            pygame.draw.rect(s, c, (i, j, 80, 80))
+    for _ in range(30):
+        bx = random.randint(0, WIDTH)
+        by = random.randint(0, HEIGHT)
+        pygame.draw.rect(s, (80, 60, 40), (bx, by, 40, 30))
+        pygame.draw.rect(s, (100, 80, 50), (bx + 5, by + 5, 30, 20))
+
+def spawn_particles(x, y, color, count=15):
+    return [Particle(x, y, color, random.uniform(-4, 4), random.uniform(-4, 4)) for _ in range(count)]
+
+def main():
+    player = Player()
+    bullets = []
+    enemy_bullets = []
+    enemies = []
+    pickups = []
+    particles = []
+    muzzle_flashes = []
+    spawn_timer = 0
+    wave = 1
+
+    running = True
+    while running:
+        for e in pygame.event.get():
+            if e.type == pygame.QUIT:
+                running = False
+            if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+                mf = player.shoot(bullets)
+                if mf:
+                    muzzle_flashes.append(mf)
+                    for _ in range(3):
+                        particles.append(Particle(player.x, player.y, random.choice(MUZZLE_COLORS),
+                            random.uniform(-2, 2), random.uniform(-2, 2), 0.5, 3))
+            if e.type == pygame.KEYDOWN and e.key == pygame.K_r:
+                player.reload()
+
+        keys = pygame.key.get_pressed()
+        player.update(keys)
+
+        # Update bullets
+        bullets = [b for b in bullets if b.update()]
+        enemy_bullets = [b for b in enemy_bullets if b.update()]
+
+        # Bullet vs Enemy
+        for b in bullets[:]:
+            for e in enemies[:]:
+                if pygame.Rect(b.x - 5, b.y - 5, 10, 10).colliderect(e.get_rect()):
+                    e.health -= 15
+                    bullets.remove(b)
+                    particles.extend(spawn_particles(b.x, b.y, ORANGE, 8))
+                    if e.health <= 0:
+                        player.kills += 1
+                        enemies.remove(e)
+                        particles.extend(spawn_particles(e.x, e.y, BLOOD_RED, 25))
+                        if random.random() < 0.3:
+                            pickups.append(Pickup(e.x, e.y, random.choice(['ammo', 'health'])))
+                    break
+
+        # Enemy bullets vs Player
+        for b in enemy_bullets[:]:
+            pr = pygame.Rect(player.x - 20, player.y - 20, 40, 40)
+            if pr.colliderect(b.get_rect()):
+                player.hit(10)
+                enemy_bullets.remove(b)
+                particles.extend(spawn_particles(b.x, b.y, (255, 100, 100), 10))
+
+        # Spawn enemies
+        spawn_timer += 1
+        if spawn_timer > max(30, 90 - wave * 5):
+            spawn_timer = 0
+            enemies.append(Enemy())
+
+        if len(enemies) == 0 and spawn_timer > 60:
+            wave += 1
+
+        # Enemies update and shoot
+        for e in enemies:
+            e.update(player.x, player.y)
+            e.shoot(enemy_bullets, player.x, player.y)
+
+        # Pickups
+        for p in pickups[:]:
+            p.update()
+            if pygame.Rect(player.x - 25, player.y - 25, 50, 50).colliderect(p.get_rect()):
+                if p.type == 'ammo':
+                    player.ammo = min(player.max_ammo, player.ammo + 15)
+                else:
+                    player.health = min(player.max_health, player.health + 30)
+                pickups.remove(p)
+
+        particles = [p for p in particles if p.update()]
+        muzzle_flashes = [m for m in muzzle_flashes if m.update()]
+
+        # Draw
+        draw_map(screen)
+        for p in pickups:
+            p.draw(screen)
+        for e in enemies:
+            e.draw(screen)
+        for b in bullets:
+            b.draw(screen)
+        for b in enemy_bullets:
+            b.draw(screen)
+        for p in particles:
+            p.draw(screen)
+        for m in muzzle_flashes:
+            m.draw(screen)
+        player.draw(screen)
+
+        # HUD
+        pygame.draw.rect(screen, (40, 40, 40), (10, 10, 250, 90))
+        pygame.draw.rect(screen, (60, 60, 60), (10, 10, 250, 90), 3)
+        health_w = 230 * (player.health / player.max_health)
+        pygame.draw.rect(screen, BLOOD_RED, (20, 25, 230, 25))
+        pygame.draw.rect(screen, (50, 200, 50), (20, 25, health_w, 25))
+        pygame.draw.rect(screen, WHITE, (20, 25, 230, 25), 2)
+        font = pygame.font.SysFont('impact', 22)
+        screen.blit(font.render(f"HP: {player.health}", True, WHITE), (25, 28))
+        ammo_color = ORANGE if player.ammo < 10 else WHITE
+        screen.blit(font.render(f"AMMO: {player.ammo}/30 {'[RELOADING]' if player.reload_time > 0 else '[R]'}", True, ammo_color), (20, 55))
+        screen.blit(font.render(f"KILLS: {player.kills}  WAVE: {wave}", True, YELLOW), (20, 75))
+
+        # Crosshair
+        mx, my = pygame.mouse.get_pos()
+        pygame.draw.circle(screen, (255, 0, 0), (mx, my), 15, 2)
+        pygame.draw.line(screen, (255, 0, 0), (mx - 20, my), (mx + 20, my))
+        pygame.draw.line(screen, (255, 0, 0), (mx, my - 20), (mx, my + 20))
+
+        if player.health <= 0:
+            overlay = pygame.Surface((WIDTH, HEIGHT))
+            overlay.fill(BLACK)
+            overlay.set_alpha(200)
+            screen.blit(overlay, (0, 0))
+            go_font = pygame.font.SysFont('impact', 80)
+            screen.blit(go_font.render("YOU DIED", True, BLOOD_RED), (WIDTH // 2 - 180, HEIGHT // 2 - 100))
+            screen.blit(font.render(f"Kills: {player.kills} | Wave: {wave}", True, WHITE), (WIDTH // 2 - 80, HEIGHT // 2))
+            screen.blit(font.render("Press ESC to quit", True, WHITE), (WIDTH // 2 - 90, HEIGHT // 2 + 50))
+            pygame.display.flip()
+            while True:
+                for ev in pygame.event.get():
+                    if ev.type == pygame.QUIT or (ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE):
+                        running = False
+                        break
+                if not running:
+                    break
+                clock.tick(FPS)
+            break
+
+        pygame.display.flip()
+        clock.tick(FPS)
+
+    pygame.quit()
+
+if __name__ == "__main__":
+    main()
